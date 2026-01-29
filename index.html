@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>今日の時間割</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <!-- スクリーンショット用ライブラリ -->
+    <script src="https://html2canvas.hertzen.com/dist/html2canvas.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap');
+        
+        body {
+            font-family: 'Noto Sans JP', sans-serif;
+            background-color: #f8fafc;
+            touch-action: manipulation;
+        }
+
+        /* カスタムスクロールバー */
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+
+        /* ドラッグ関連 */
+        .draggable-item { cursor: grab; user-select: none; }
+        .draggable-item:active { cursor: grabbing; }
+        .drag-over { background-color: #e0f2fe !important; border-color: #3b82f6 !important; border-style: dashed !important; }
+        
+        /* 時間割タイプボタンのアクティブ状態 */
+        .type-btn.active {
+            background-color: #4f46e5;
+            color: white;
+            border-color: #4f46e5;
+        }
+
+        /* 日付選択inputのスタイル調整 */
+        .date-input-wrapper {
+            position: relative;
+            display: inline-block;
+        }
+        .date-input-wrapper input[type="date"] {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            opacity: 0;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body class="text-gray-800 h-screen flex flex-col overflow-hidden">
+
+    <!-- ヘッダーエリア -->
+    <header class="bg-white shadow-sm z-20 flex-none px-4 py-3">
+        <div class="max-w-4xl mx-auto">
+            <div class="flex flex-col gap-3">
+                <!-- 上段: タイトルとアクションボタン -->
+                <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+                    <h1 class="text-lg font-bold text-gray-700 flex items-center gap-2">
+                        <i class="fa-solid fa-clock text-indigo-500"></i> 時間割アプリ
+                    </h1>
+                    <div class="flex gap-2 flex-wrap">
+                        <!-- Gemini連携ボタン -->
+                        <button onclick="handleGeminiAction()" class="text-xs bg-gradient-to-r from-blue-500 to-purple-600 text-white px-3 py-1.5 rounded-full font-bold hover:opacity-90 transition flex items-center gap-1 shadow-md">
+                            <i class="fa-solid fa-camera"></i> Gemini登録(スクショ付)
+                        </button>
+                        <!-- ICS保存ボタン -->
+                        <button onclick="exportTodayICS()" class="text-xs bg-indigo-50 text-indigo-700 px-3 py-1.5 rounded-full font-bold hover:bg-indigo-100 transition flex items-center gap-1 border border-indigo-200">
+                            <i class="fa-solid fa-download"></i> .ics保存
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 下段: 時間割タイプ切り替え -->
+                <div class="flex bg-gray-100 p-1 rounded-lg">
+                    <button onclick="changeScheduleType('normal')" class="type-btn active flex-1 py-2 text-sm font-medium rounded-md transition text-gray-600 hover:bg-gray-200" id="btn-normal">通常</button>
+                    <button onclick="changeScheduleType('short')" class="type-btn flex-1 py-2 text-sm font-medium rounded-md transition text-gray-600 hover:bg-gray-200" id="btn-short">短縮</button>
+                    <button onclick="changeScheduleType('exam')" class="type-btn flex-1 py-2 text-sm font-medium rounded-md transition text-gray-600 hover:bg-gray-200" id="btn-exam">考査</button>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- メインコンテンツ -->
+    <div class="flex-1 overflow-hidden flex flex-col md:flex-row max-w-7xl mx-auto w-full">
+        
+        <!-- 左カラム: 時間割本編 (スクロール可) -->
+        <main class="flex-1 overflow-y-auto p-2 sm:p-4 pb-20 scroll-smooth" id="mainContainer">
+            <div class="max-w-3xl mx-auto space-y-4">
+                
+                <!-- 日付ナビゲーター (曜日タブの代わり) -->
+                <div class="sticky top-0 z-20 bg-white/95 backdrop-blur shadow-sm rounded-lg border border-gray-200 p-2 flex items-center justify-between">
+                    <button onclick="changeDateOffset(-1)" class="p-2 text-gray-500 hover:bg-gray-100 rounded-full transition">
+                        <i class="fa-solid fa-chevron-left"></i>
+                    </button>
+                    
+                    <div class="date-input-wrapper flex flex-col items-center cursor-pointer hover:bg-gray-50 px-4 py-1 rounded transition">
+                        <span id="displayDate" class="text-lg font-bold text-gray-800">
+                            <!-- JSで日付表示 -->
+                        </span>
+                        <span id="displayDay" class="text-xs font-bold text-gray-500">
+                            <!-- JSで曜日表示 -->
+                        </span>
+                        <!-- 透明な日付入力 -->
+                        <input type="date" id="datePicker" onchange="onDatePicked(this.value)">
+                    </div>
+
+                    <button onclick="changeDateOffset(1)" class="p-2 text-gray-500 hover:bg-gray-100 rounded-full transition">
+                        <i class="fa-solid fa-chevron-right"></i>
+                    </button>
+                </div>
+
+                <!-- 時間割リスト -->
+                <div id="captureArea" class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+                    <div class="grid grid-cols-[3.5rem_5.5rem_1fr_1fr] bg-gray-50 border-b border-gray-200 text-xs font-bold text-gray-500 uppercase tracking-wider sticky top-0 z-10">
+                        <div class="p-3 text-center flex items-center justify-center">時限</div>
+                        <div class="p-3 text-center flex items-center justify-center">時間</div>
+                        <div class="p-3 flex items-center">教科</div>
+                        <div class="p-3 flex items-center">メモ</div>
+                    </div>
+                    
+                    <div id="timetableBody" class="bg-white">
+                        <!-- JSで生成 -->
+                    </div>
+                </div>
+
+                <div class="text-center pb-4">
+                    <p class="text-xs text-gray-400">
+                        ※日付を変更すると、その曜日の時間割が表示されます。<br>
+                        ※Enterキーで次の行へ移動します。
+                    </p>
+                </div>
+            </div>
+        </main>
+
+        <!-- 右カラム (スマホでは下部に配置): 教科パレット & タスク -->
+        <aside class="flex-none bg-white md:w-80 md:border-l border-gray-200 flex flex-col h-[40vh] md:h-full shadow-inner md:shadow-none z-10">
+            <!-- タブ切り替え (スマホ用) -->
+            <div class="flex border-b border-gray-200 md:hidden">
+                <button onclick="toggleSideTab('palette')" class="flex-1 py-2 text-sm font-bold text-indigo-600 border-b-2 border-indigo-600" id="tab-palette">教科</button>
+                <button onclick="toggleSideTab('tasks')" class="flex-1 py-2 text-sm text-gray-500" id="tab-tasks">タスク</button>
+            </div>
+
+            <div class="flex-1 overflow-y-auto p-4 relative">
+                
+                <!-- 教科パレット -->
+                <div id="panel-palette" class="space-y-4">
+                    <h3 class="text-sm font-bold text-gray-500 uppercase tracking-wider hidden md:block">教科パレット</h3>
+                    <div class="flex flex-wrap gap-2" id="subjectPalette">
+                        <!-- JSで生成 -->
+                    </div>
+                    <div class="flex gap-2 pt-2 border-t border-gray-100">
+                        <input type="text" id="newSubjectInput" placeholder="教科追加" class="flex-1 text-sm border border-gray-300 rounded px-2 py-1.5 focus:outline-none focus:border-indigo-500">
+                        <button onclick="addSubject()" class="bg-indigo-600 text-white px-3 rounded text-sm hover:bg-indigo-700"><i class="fa-solid fa-plus"></i></button>
+                    </div>
+                    <p class="text-xs text-gray-400">※ドラッグして配置</p>
+                </div>
+
+                <!-- タスク -->
+                <div id="panel-tasks" class="space-y-4 md:mt-6 hidden md:block">
+                    <h3 class="text-sm font-bold text-gray-500 uppercase tracking-wider hidden md:block">タスク・提出物</h3>
+                    
+                    <!-- タスク入力フォーム -->
+                    <div class="bg-gray-50 p-3 rounded-lg border border-gray-200 space-y-2">
+                        <input type="text" id="todoInput" placeholder="タスク内容 (例: 数学レポート)" class="w-full text-sm border border-gray-300 rounded px-2 py-2 focus:border-indigo-500 focus:outline-none">
+                        <div class="flex gap-2 items-center">
+                            <span class="text-xs text-gray-500">締切:</span>
+                            <input type="date" id="todoDate" class="flex-1 text-sm border border-gray-300 rounded px-2 py-1.5 text-gray-600">
+                            <button onclick="addTodo()" class="bg-emerald-600 text-white px-3 py-1.5 rounded text-sm font-bold hover:bg-emerald-700 shadow-sm whitespace-nowrap">
+                                追加
+                            </button>
+                        </div>
+                    </div>
+
+                    <ul id="todoList" class="space-y-2 pb-10">
+                        <!-- JSで生成 -->
+                    </ul>
+                </div>
+            </div>
+            
+            <!-- 全削除ボタン -->
+            <div class="p-3 border-t border-gray-200 text-right">
+                <button onclick="resetData()" class="text-xs text-red-400 hover:text-red-600 underline">全データを削除</button>
+            </div>
+        </aside>
+    </div>
+
+    <!-- トースト通知 -->
+    <div id="toast" class="fixed bottom-4 left-1/2 transform -translate-x-1/2 bg-gray-800 text-white px-6 py-3 rounded-lg shadow-xl translate-y-20 opacity-0 transition duration-300 z-50 text-sm font-bold text-center">
+        通知
+    </div>
+
+    <!-- 削除確認モーダル (アラートの代わり) -->
+    <div id="deleteModal" class="fixed inset-0 bg-black bg-opacity-50 hidden z-50 flex items-center justify-center">
+        <div class="bg-white p-6 rounded-xl shadow-lg max-w-sm w-full mx-4">
+            <h3 class="text-lg font-bold text-gray-800 mb-2">データの削除</h3>
+            <p class="text-sm text-gray-600 mb-6">入力したすべてのデータを消去して初期状態に戻します。本当によろしいですか？</p>
+            <div class="flex justify-end gap-3">
+                <button onclick="closeDeleteModal()" class="px-4 py-2 text-sm font-bold text-gray-600 hover:bg-gray-100 rounded-lg transition">キャンセル</button>
+                <button onclick="executeReset()" class="px-4 py-2 text-sm font-bold bg-red-500 text-white hover:bg-red-600 rounded-lg transition">削除する</button>
+            </div>
+        </div>
+    </div>
+
+<script>
+    // --- 初期設定 ---
+    const defaultSubjects = ["国語", "数学", "社会", "理科", "英語", "情報I", "体育", "芸術", "実習", "課題研究", "HR"];
+    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    // 曜日マッピング (0=Sun, 1=Mon...)
+    const dayIndexMap = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const dayLabels = { Mon:'月曜日', Tue:'火曜日', Wed:'水曜日', Thu:'木曜日', Fri:'金曜日', Sat:'土曜日', Sun:'日曜日' };
+
+    // V5用データ構造 (行固定版)
+    function createInitialRows() {
+        return [
+            { id: 'row_morning', label: '朝', isEditableLabel: false },
+            { id: 'row_1', label: '1', isEditableLabel: false },
+            { id: 'row_br1', label: '休憩', isEditableLabel: false },
+            { id: 'row_2', label: '2', isEditableLabel: false },
+            { id: 'row_br2', label: '休憩', isEditableLabel: false },
+            { id: 'row_3', label: '3', isEditableLabel: false },
+            { id: 'row_br3', label: '休憩', isEditableLabel: false },
+            { id: 'row_4', label: '4', isEditableLabel: false },
+            { id: 'row_lunch', label: '休憩', isEditableLabel: false },
+            { id: 'row_5', label: '5', isEditableLabel: false },
+            { id: 'row_br5', label: '休憩', isEditableLabel: false },
+            { id: 'row_6', label: '6', isEditableLabel: false },
+            { id: 'row_br6', label: '休憩', isEditableLabel: false },
+            { id: 'row_7', label: '7', isEditableLabel: false },
+            { id: 'row_after', label: '放課後', isEditableLabel: false }
+        ];
+    }
+    
+    function createInitialTimes(rows) {
+        const defaultMap = {
+            'row_morning': {start:"08:30", end:"08:45"},
+            'row_1': {start:"08:50", end:"09:40"},
+            'row_br1': {start:"09:40", end:"09:50"},
+            'row_2': {start:"09:50", end:"10:40"},
+            'row_br2': {start:"10:40", end:"10:50"},
+            'row_3': {start:"10:50", end:"11:40"},
+            'row_br3': {start:"11:40", end:"12:25"},
+            'row_4': {start:"12:25", end:"13:15"},
+            'row_lunch': {start:"13:15", end:"13:25"},
+            'row_5': {start:"13:25", end:"14:15"},
+            'row_br5': {start:"14:15", end:"14:25"},
+            'row_6': {start:"14:25", end:"15:15"},
+            'row_br6': {start:"15:15", end:"15:25"},
+            'row_7': {start:"15:25", end:"16:15"},
+            'row_after': {start:"", end:""}
+        };
+        const times = {};
+        rows.forEach(r => { times[r.id] = defaultMap[r.id] || {start:"", end:""}; });
+        return times;
+    }
+
+    let state = {
+        version: 5,
+        currentType: 'normal',
+        currentDay: 'Mon',
+        targetDate: null, // Date Object
+        subjects: [...defaultSubjects],
+        rows: [],
+        times: { normal: {}, short: {}, exam: {} },
+        schedule: {}, 
+        todos: [] 
+    };
+
+    // --- 初期化 ---
+    document.addEventListener('DOMContentLoaded', () => {
+        loadData();
+        
+        // 今日の日付で初期化
+        state.targetDate = new Date();
+        updateDateState();
+        
+        renderPalette();
+        renderTimetable();
+        renderTodos();
+        
+        // タスク入力Enter
+        document.getElementById('todoInput').addEventListener('keypress', (e) => {
+            if (e.key === 'Enter' && !e.isComposing) addTodo();
+        });
+    });
+
+    // 日付の状態を更新し、UIと内部のcurrentDayを同期させる
+    function updateDateState() {
+        const d = state.targetDate;
+        const dayIndex = d.getDay(); // 0=Sun
+        state.currentDay = dayIndexMap[dayIndex];
+        
+        // ヘッダーの日付表示更新
+        const year = d.getFullYear();
+        const month = d.getMonth() + 1;
+        const date = d.getDate();
+        const dayLabel = dayLabels[state.currentDay];
+        
+        document.getElementById('displayDate').textContent = `${year}年 ${month}月${date}日`;
+        document.getElementById('displayDay').textContent = dayLabel;
+        
+        // カラー設定 (土日)
+        const dayEl = document.getElementById('displayDay');
+        if(dayIndex === 0) dayEl.className = "text-xs font-bold text-red-500"; // 日
+        else if(dayIndex === 6) dayEl.className = "text-xs font-bold text-blue-500"; // 土
+        else dayEl.className = "text-xs font-bold text-gray-500";
+
+        // DatePickerの値同期 (YYYY-MM-DD)
+        const yyyy = year;
+        const mm = String(month).padStart(2, '0');
+        const dd = String(date).padStart(2, '0');
+        document.getElementById('datePicker').value = `${yyyy}-${mm}-${dd}`;
+        
+        // タスクのデフォルト日付も同期
+        document.getElementById('todoDate').value = `${yyyy}-${mm}-${dd}`;
+    }
+
+    // --- 日付操作 ---
+    function changeDateOffset(offset) {
+        const d = new Date(state.targetDate);
+        d.setDate(d.getDate() + offset);
+        state.targetDate = d;
+        updateDateState();
+        renderTimetable();
+    }
+
+    function onDatePicked(dateStr) {
+        if(!dateStr) return;
+        state.targetDate = new Date(dateStr);
+        updateDateState();
+        renderTimetable();
+    }
+
+    // --- データ管理 ---
+    function loadData() {
+        const saved = localStorage.getItem('smartTimetableV5');
+        if (saved) {
+            try {
+                const parsed = JSON.parse(saved);
+                state = { ...state, ...parsed };
+                if (!state.rows || state.rows.length === 0) state.rows = createInitialRows();
+                if (!state.times) state.times = { normal: {}, short: {}, exam: {} };
+                if (!state.schedule) state.schedule = {};
+            } catch(e) {
+                console.error(e);
+                initData();
+            }
+        } else {
+            initData();
+        }
+        updateTypeButtons();
+    }
+
+    function initData() {
+        state.rows = createInitialRows();
+        state.times.normal = createInitialTimes(state.rows);
+        state.times.short = {}; 
+        state.times.exam = {};
+        days.forEach(d => state.schedule[d] = {});
+    }
+
+    function saveData() {
+        localStorage.setItem('smartTimetableV5', JSON.stringify(state));
+    }
+
+    // --- 時間割タイプ ---
+    function changeScheduleType(type) {
+        state.currentType = type;
+        saveData();
+        updateTypeButtons();
+        renderTimetable();
+        showToast(`「${getTypeName(type)}」に切り替えました`);
+    }
+    function getTypeName(type) {
+        return type === 'normal' ? '通常' : type === 'short' ? '短縮' : '考査';
+    }
+    function updateTypeButtons() {
+        document.querySelectorAll('.type-btn').forEach(btn => btn.classList.remove('active'));
+        document.getElementById(`btn-${state.currentType}`).classList.add('active');
+    }
+
+    // --- 時間割レンダリング ---
+    function renderTimetable() {
+        const container = document.getElementById('timetableBody');
+        container.innerHTML = '';
+
+        state.rows.forEach((row, index) => {
+            const rowEl = document.createElement('div');
+            rowEl.className = "grid grid-cols-[3.5rem_5.5rem_1fr_1fr] group transition bg-white hover:bg-gray-50 border-b border-gray-100 rounded-lg shadow-sm mb-0";
+            
+            // データ取得
+            const timeData = (state.times[state.currentType] && state.times[state.currentType][row.id]) || {start:'', end:''};
+            const scheduleData = (state.schedule[state.currentDay] && state.schedule[state.currentDay][row.id]) || {subject:'', memo:''};
+
+            // 1. ラベル列
+            const labelDiv = document.createElement('div');
+            labelDiv.className = `p-2 flex items-center justify-center font-bold text-gray-500 text-xs sm:text-sm border-r border-gray-100 bg-gray-50 rounded-l-lg`;
+            labelDiv.textContent = row.label;
+            rowEl.appendChild(labelDiv);
+
+            // 2. 時間列
+            rowEl.innerHTML += `
+                <div class="p-1 flex flex-col justify-center gap-1 border-r border-gray-100 bg-white">
+                    <input type="time" class="text-xs bg-gray-50 rounded border-none text-center w-full text-gray-600 focus:ring-1 focus:ring-indigo-300"
+                        value="${timeData.start || ''}" onchange="updateTime('${row.id}', 'start', this.value)">
+                    <input type="time" class="text-xs bg-gray-50 rounded border-none text-center w-full text-gray-600 focus:ring-1 focus:ring-indigo-300"
+                        value="${timeData.end || ''}" onchange="updateTime('${row.id}', 'end', this.value)">
+                </div>
+            `;
+
+            // 3. 教科列
+            const subCell = document.createElement('div');
+            subCell.className = "p-1 border-r border-gray-100 relative bg-white";
+            const subInput = document.createElement('input');
+            subInput.type = "text";
+            subInput.className = "w-full h-full px-2 rounded font-bold text-gray-700 bg-transparent focus:bg-indigo-50 focus:outline-none focus:ring-2 focus:ring-indigo-200 transition placeholder-gray-300";
+            subInput.placeholder = "教科";
+            subInput.value = scheduleData.subject || '';
+            subInput.dataset.rowId = row.id;
+            subInput.dataset.col = 'subject';
+            subInput.oninput = (e) => updateSchedule(row.id, 'subject', e.target.value);
+            subInput.addEventListener('keydown', (e) => handleEnterMove(e, index, 'subject'));
+            setupDragDrop(subInput, row.id);
+            subCell.appendChild(subInput);
+            rowEl.appendChild(subCell);
+
+            // 4. メモ列
+            const memoCell = document.createElement('div');
+            memoCell.className = "p-1 relative bg-white rounded-r-lg";
+            const memoInput = document.createElement('input');
+            memoInput.type = "text";
+            memoInput.className = "w-full h-full px-2 rounded text-sm text-gray-600 bg-transparent focus:bg-indigo-50 focus:outline-none focus:ring-2 focus:ring-indigo-200 transition placeholder-gray-300";
+            memoInput.placeholder = "メモ";
+            memoInput.value = scheduleData.memo || '';
+            memoInput.dataset.rowId = row.id;
+            memoInput.dataset.col = 'memo';
+            memoInput.oninput = (e) => updateSchedule(row.id, 'memo', e.target.value);
+            memoInput.addEventListener('keydown', (e) => handleEnterMove(e, index, 'memo'));
+            memoCell.appendChild(memoInput);
+            rowEl.appendChild(memoCell);
+
+            container.appendChild(rowEl);
+        });
+    }
+
+    function handleEnterMove(e, currentIndex, colType) {
+        if (e.key === 'Enter') {
+            if (e.isComposing) return;
+            e.preventDefault();
+            
+            const nextRow = state.rows[currentIndex + 1];
+            if (nextRow) {
+                const nextInput = document.querySelector(`input[data-row-id="${nextRow.id}"][data-col="${colType}"]`);
+                if (nextInput) nextInput.focus();
+            } else {
+                e.target.blur();
+            }
+        }
+    }
+
+    // --- データ更新 ---
+    function updateTime(rowId, field, value) {
+        if (!state.times[state.currentType]) state.times[state.currentType] = {};
+        if (!state.times[state.currentType][rowId]) state.times[state.currentType][rowId] = {};
+        state.times[state.currentType][rowId][field] = value;
+        saveData();
+    }
+
+    function updateSchedule(rowId, field, value) {
+        if (!state.schedule[state.currentDay]) state.schedule[state.currentDay] = {};
+        if (!state.schedule[state.currentDay][rowId]) state.schedule[state.currentDay][rowId] = {};
+        state.schedule[state.currentDay][rowId][field] = value;
+        saveData();
+    }
+
+    // --- ドラッグ&ドロップ ---
+    function renderPalette() {
+        const container = document.getElementById('subjectPalette');
+        container.innerHTML = '';
+        state.subjects.forEach(sub => {
+            const el = document.createElement('div');
+            el.className = "draggable-item bg-indigo-50 text-indigo-700 border border-indigo-200 px-3 py-1 rounded-full text-xs font-bold hover:bg-indigo-100 transition";
+            el.draggable = true;
+            el.textContent = sub;
+            el.ondragstart = (e) => {
+                e.dataTransfer.setData('text/plain', sub);
+                e.dataTransfer.effectAllowed = 'copy';
+            };
+            container.appendChild(el);
+        });
+    }
+
+    function addSubject() {
+        const input = document.getElementById('newSubjectInput');
+        const val = input.value.trim();
+        if (val && !state.subjects.includes(val)) {
+            state.subjects.push(val);
+            saveData();
+            renderPalette();
+            input.value = '';
+        }
+    }
+
+    function setupDragDrop(input, rowId) {
+        input.ondragover = (e) => { e.preventDefault(); input.classList.add('drag-over'); };
+        input.ondragleave = () => input.classList.remove('drag-over');
+        input.ondrop = (e) => {
+            e.preventDefault();
+            input.classList.remove('drag-over');
+            const val = e.dataTransfer.getData('text/plain');
+            input.value = val;
+            updateSchedule(rowId, 'subject', val);
+        };
+    }
+
+    // --- Todo & Calendar ---
+    function renderTodos() {
+        const list = document.getElementById('todoList');
+        list.innerHTML = '';
+        state.todos.forEach((todo, idx) => {
+            const li = document.createElement('li');
+            li.className = "bg-white p-3 rounded-lg border border-gray-200 shadow-sm group";
+            const dateStr = todo.date ? new Date(todo.date).toLocaleDateString() : '';
+            const isOverdue = todo.date && new Date(todo.date) < new Date().setHours(0,0,0,0) && !todo.done;
+            const dateClass = isOverdue ? "text-red-500 font-bold" : "text-gray-400";
+
+            li.innerHTML = `
+                <div class="flex items-start gap-2 mb-2">
+                    <button onclick="toggleTodo(${idx})" class="mt-0.5 text-gray-400 hover:text-emerald-500 transition">
+                        <i class="${todo.done ? 'fa-solid fa-circle-check text-emerald-500' : 'fa-regular fa-circle'}"></i>
+                    </button>
+                    <div class="flex-1 min-w-0">
+                        <div class="text-sm ${todo.done ? 'line-through text-gray-400' : 'text-gray-800'} break-words">${todo.text}</div>
+                        ${todo.date ? `<div class="text-xs ${dateClass} mt-1"><i class="fa-regular fa-clock"></i> 締切: ${dateStr}</div>` : ''}
+                    </div>
+                    <button onclick="deleteTodo(${idx})" class="text-gray-300 hover:text-red-500 transition opacity-0 group-hover:opacity-100">
+                        <i class="fa-solid fa-times"></i>
+                    </button>
+                </div>
+                ${!todo.done && todo.date ? `
+                <button onclick="addTodoToCalendar(${idx})" class="w-full text-xs bg-indigo-50 text-indigo-600 py-1.5 rounded hover:bg-indigo-100 transition flex items-center justify-center gap-1">
+                    <i class="fa-regular fa-calendar-plus"></i> 今日～締切までカレンダー登録
+                </button>` : ''}
+            `;
+            list.appendChild(li);
+        });
+    }
+
+    function addTodo() {
+        const textInput = document.getElementById('todoInput');
+        const dateInput = document.getElementById('todoDate');
+        const text = textInput.value.trim();
+        const date = dateInput.value;
+        if (text) {
+            state.todos.push({ text, date, done: false });
+            saveData();
+            renderTodos();
+            textInput.value = '';
+        }
+    }
+
+    function toggleTodo(idx) {
+        state.todos[idx].done = !state.todos[idx].done;
+        saveData();
+        renderTodos();
+    }
+
+    function deleteTodo(idx) {
+        state.todos.splice(idx, 1);
+        saveData();
+        renderTodos();
+    }
+
+    function addTodoToCalendar(idx) {
+        const todo = state.todos[idx];
+        if(!todo.date) return;
+        const today = new Date();
+        const startStr = today.toISOString().slice(0,10).replace(/-/g, '');
+        const deadLine = new Date(todo.date);
+        deadLine.setDate(deadLine.getDate() + 1);
+        const endStr = deadLine.toISOString().slice(0,10).replace(/-/g, '');
+        
+        if(today > new Date(todo.date).setHours(23,59,59,999)) {
+            showToast("締切日が過ぎています");
+            return;
+        }
+
+        const title = encodeURIComponent(`【課題】${todo.text}`);
+        const details = encodeURIComponent(`締切日: ${todo.date}\nスマート時間割アプリより`);
+        const url = `https://www.google.com/calendar/render?action=TEMPLATE&text=${title}&dates=${startStr}/${endStr}&details=${details}`;
+        window.open(url, '_blank');
+    }
+
+    // --- 今日の予定をICS出力 ---
+    function exportTodayICS() {
+        const now = state.targetDate; // 選択中の日付
+        const ymd = now.toISOString().slice(0,10).replace(/-/g, '');
+        
+        let icsData = `BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//SmartTimetable//JA\nCALSCALE:GREGORIAN\nMETHOD:PUBLISH\n`;
+        let count = 0;
+
+        const currentSchedule = state.schedule[state.currentDay] || {};
+        const currentTimes = state.times[state.currentType] || {};
+
+        state.rows.forEach(row => {
+            const sch = currentSchedule[row.id];
+            const time = currentTimes[row.id];
+            if (sch && sch.subject && time && time.start && time.end) {
+                const dtStart = ymd + 'T' + time.start.replace(':', '') + '00';
+                const dtEnd = ymd + 'T' + time.end.replace(':', '') + '00';
+                icsData += `BEGIN:VEVENT\nSUMMARY:${sch.subject}\nDESCRIPTION:${sch.memo || ''}\nDTSTART:${dtStart}\nDTEnd:${dtEnd}\nSTATUS:CONFIRMED\nEND:VEVENT\n`;
+                count++;
+            }
+        });
+        icsData += `END:VCALENDAR`;
+
+        if(count === 0) {
+            showToast("登録する授業がありません");
+            return;
+        }
+        const blob = new Blob([icsData], { type: 'text/calendar;charset=utf-8' });
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = `schedule_${ymd}.ics`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        showToast("カレンダーファイル(.ics)を保存しました");
+    }
+
+    // --- Gemini連携機能 (Promptコピー & スクショDL) ---
+    function handleGeminiAction() {
+        const now = state.targetDate; // 選択中の日付
+        const dateStr = now.toLocaleDateString('ja-JP', { year: 'numeric', month: 'long', day: 'numeric' });
+        const prompt = `この画像の時間割をGoogleカレンダーに登録してください。日付は${dateStr}です。
+授業名、時間、メモの内容を正確に読み取ってイベントを作成してください。`;
+
+        // クリップボードへのコピー
+        const textArea = document.createElement("textarea");
+        textArea.value = prompt;
+        textArea.style.position = "fixed";
+        textArea.style.left = "-9999px";
+        document.body.appendChild(textArea);
+        textArea.focus();
+        textArea.select();
+        
+        let copied = false;
+        try { copied = document.execCommand('copy'); } catch (err) { console.error(err); }
+        document.body.removeChild(textArea);
+
+        // スクリーンショット撮影
+        const target = document.getElementById('captureArea');
+        if (target) {
+            html2canvas(target, { scale: 2 }).then(canvas => {
+                const link = document.createElement('a');
+                link.download = `timetable_${now.getTime()}.png`;
+                link.href = canvas.toDataURL('image/png');
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                showToast("画像を保存しました！Geminiに貼ってCtrl+Vで指示してください。");
+            }).catch(err => {
+                console.error(err);
+                showToast("画像の保存に失敗しました");
+            });
+        }
+    }
+
+    // --- UI制御 ---
+    function toggleSideTab(tabName) {
+        document.getElementById('panel-palette').classList.add('hidden');
+        document.getElementById('panel-tasks').classList.add('hidden');
+        document.getElementById(`panel-${tabName}`).classList.remove('hidden');
+        document.getElementById('tab-palette').className = "flex-1 py-2 text-sm text-gray-500 border-b-2 border-transparent";
+        document.getElementById('tab-tasks').className = "flex-1 py-2 text-sm text-gray-500 border-b-2 border-transparent";
+        document.getElementById(`tab-${tabName}`).className = "flex-1 py-2 text-sm font-bold text-indigo-600 border-b-2 border-indigo-600";
+    }
+
+    function showToast(msg) {
+        const el = document.getElementById('toast');
+        el.textContent = msg;
+        el.classList.remove('translate-y-20', 'opacity-0');
+        setTimeout(() => el.classList.add('translate-y-20', 'opacity-0'), 4000);
+    }
+
+    // --- 削除モーダル制御 ---
+    function resetData() {
+        document.getElementById('deleteModal').classList.remove('hidden');
+    }
+
+    function closeDeleteModal() {
+        document.getElementById('deleteModal').classList.add('hidden');
+    }
+
+    function executeReset() {
+        localStorage.removeItem('smartTimetableV5');
+        location.reload();
+    }
+</script>
+</body>
+</html>
